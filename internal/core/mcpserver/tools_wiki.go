@@ -11,9 +11,9 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/useopendesk/opendesk/internal/ai"
 	"github.com/useopendesk/opendesk/internal/auth"
 	"github.com/useopendesk/opendesk/internal/helpdesk/wikiconv"
+	"github.com/useopendesk/opendesk/internal/helpdesk/wikiport"
 )
 
 // --- wiki ----------------------------------------------------------------------------
@@ -215,7 +215,7 @@ func wikiText(body string) (string, error) {
 	if strings.TrimSpace(body) == "" {
 		return "", nil
 	}
-	return ai.MarkdownToHTML(body), nil
+	return wikiport.PageBody(body), nil
 }
 
 func wikiTitle(raw string) (string, error) {

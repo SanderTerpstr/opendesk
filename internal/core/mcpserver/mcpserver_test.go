@@ -609,6 +609,33 @@ func TestWikiTools(t *testing.T) {
 	}
 }
 
+func TestWikiToolsKeepTheFormattingOfAPage(t *testing.T) {
+	e := newEnv(t)
+	s := e.session(e.APIKey(e.WS, auth.ScopeWikiRead, auth.ScopeWikiWrite))
+	type out struct {
+		ID      string `json:"id"`
+		Text    string `json:"text"`
+		Version int    `json:"version"`
+	}
+	src := "## Refunds\n\nOver *100 euros* goes to the **lead**.\\\nA second line.\n\n" +
+		"| Plan | Limit |\n| --- | --- |\n| Free | 50 |\n\n---\n\n- [x] done\n- [ ] open\n"
+	var page, got out
+	call(t, s, "create_wiki_page", map[string]any{"title": "Refund policy", "body": src}, &page)
+	call(t, s, "get_wiki_page", map[string]any{"page": page.ID}, &got)
+	for _, want := range []string{"## Refunds", "*100 euros*", "**lead**", "| Plan | Limit |", "---", "- [x] done"} {
+		if !strings.Contains(got.Text, want) {
+			t.Fatalf("after create, the text lacks %q:\n%s", want, got.Text)
+		}
+	}
+	// Reading a page and writing its text back changes nothing.
+	read := got.Text
+	call(t, s, "update_wiki_page", map[string]any{"page": page.ID, "body": read, "version": got.Version}, nil)
+	call(t, s, "get_wiki_page", map[string]any{"page": page.ID}, &got)
+	if got.Text != read {
+		t.Fatalf("a read and write back changed the page:\n--- before\n%s\n--- after\n%s", read, got.Text)
+	}
+}
+
 func TestCustomFieldTools(t *testing.T) {
 	e := newEnv(t)
 	tk := e.ticket("Order missing", "My order never arrived.")
