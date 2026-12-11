@@ -129,7 +129,7 @@ func wikiPath(refs []apiWikiRef) string {
 func compactWikiPage(p apiWikiPage, text bool) outWikiPage {
 	o := outWikiPage{ID: p.ID, Title: untitled(p.Title), Area: p.Area, Path: wikiPath(p.Breadcrumbs), Version: p.Version, UpdatedAt: p.UpdatedAt}
 	if text {
-		o.Text = clip(fileSignature.ReplaceAllString(wikiconv.Markdown(p.BodyHTML, wikiconv.MarkdownOptions{}), ""), pageChars)
+		o.Text = clip(fileSignature.ReplaceAllString(wikiconv.Markdown(p.BodyHTML, wikiconv.MarkdownOptions{PagePaths: true}), ""), pageChars)
 		for _, c := range p.Children {
 			o.Subpages = append(o.Subpages, outWikiRef{ID: c.ID, Title: untitled(c.Title)})
 		}
@@ -281,9 +281,15 @@ func updateWikiPage(ctx context.Context, c *caller, raw json.RawMessage) (any, e
 		}
 	}
 	if a.Body != nil {
-		if req["body_html"], err = wikiText(*a.Body); err != nil {
+		body, err := wikiText(*a.Body)
+		if err != nil {
 			return nil, err
 		}
+		var current apiWikiPage
+		if err := c.get(ctx, "/v1/wiki/pages/"+id, nil, &current); err != nil {
+			return nil, err
+		}
+		req["body_html"] = wikiport.KeepBlockIDs(body, current.BodyHTML)
 	}
 	if len(req) == 0 {
 		return nil, invalid("give a title, a body or both")

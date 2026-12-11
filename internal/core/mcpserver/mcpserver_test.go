@@ -636,6 +636,43 @@ func TestWikiToolsKeepTheFormattingOfAPage(t *testing.T) {
 	}
 }
 
+func TestWikiToolsKeepBlockIDsAndLinksToPages(t *testing.T) {
+	e := newEnv(t)
+	s := e.session(e.APIKey(e.WS, auth.ScopeWikiRead, auth.ScopeWikiWrite))
+	type out struct {
+		ID      string `json:"id"`
+		Text    string `json:"text"`
+		Version int    `json:"version"`
+	}
+	var target, page, got out
+	call(t, s, "create_wiki_page", map[string]any{"title": "Escalation", "body": "Steps."}, &target)
+	call(t, s, "create_wiki_page", map[string]any{"title": "Refunds"}, &page)
+	const heading, para = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+	e.Exec(`UPDATE wiki_pages SET body_html = $3 WHERE workspace_id = $1 AND id = $2`, e.WS.ID, page.ID,
+		`<h2 data-block-id="`+heading+`">Steps</h2><p data-block-id="`+para+`">See <a data-type="page" data-id="`+target.ID+`" data-block="`+heading+`" href="/wiki/`+target.ID+`#`+heading+`" rel="nofollow noreferrer">Escalation</a>.</p>`)
+
+	call(t, s, "get_wiki_page", map[string]any{"page": page.ID}, &got)
+	if !strings.Contains(got.Text, "[Escalation](/wiki/"+target.ID+"#"+heading+")") {
+		t.Fatalf("the link to a page is lost when it is read:\n%s", got.Text)
+	}
+	edited := strings.Replace(got.Text, "See", "Also see", 1)
+	call(t, s, "update_wiki_page", map[string]any{"page": page.ID, "body": edited, "version": 1}, nil)
+
+	var body string
+	e.Scalar(`SELECT body_html FROM wiki_pages WHERE workspace_id = $1 AND id = $2`, &body, e.WS.ID, page.ID)
+	for _, want := range []string{
+		`<h2 data-block-id="` + heading + `">Steps</h2>`,
+		`data-block-id="` + para + `"`,
+		`data-type="page"`,
+		`data-id="` + target.ID + `"`,
+		`data-block="` + heading + `"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("after an update the page lacks %s:\n%s", want, body)
+		}
+	}
+}
+
 func TestCustomFieldTools(t *testing.T) {
 	e := newEnv(t)
 	tk := e.ticket("Order missing", "My order never arrived.")

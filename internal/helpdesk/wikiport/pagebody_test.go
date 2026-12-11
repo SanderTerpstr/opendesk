@@ -78,3 +78,51 @@ func TestPageBodyDropsWhatTheWikiRefuses(t *testing.T) {
 		t.Errorf("body lost its text:\n%s", body)
 	}
 }
+
+func TestPageBodyReadsLinksToPagesAndBlocks(t *testing.T) {
+	const page, block = "11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"
+	body := PageBody("See [Escalation](/wiki/" + page + ") and [its steps](/wiki/" + page + "#" + block + ").")
+	for _, want := range []string{
+		`<a data-type="page" data-id="` + page + `" href="/wiki/` + page + `" rel="nofollow noreferrer">Escalation</a>`,
+		`<a data-type="page" data-id="` + page + `" data-block="` + block + `" href="/wiki/` + page + `#` + block + `" rel="nofollow noreferrer">its steps</a>`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("body lacks %s:\n%s", want, body)
+		}
+	}
+}
+
+func TestPageBodyRoundTripsLinksToPages(t *testing.T) {
+	const page, block = "11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"
+	src := `<p>See <a data-type="page" data-id="` + page + `" data-block="` + block + `" href="/wiki/` + page + `#` + block + `" rel="nofollow noreferrer">its steps</a>.</p>`
+	md := wikiconv.Markdown(src, wikiconv.MarkdownOptions{PagePaths: true})
+	if back := PageBody(md); back != src {
+		t.Fatalf("a link to a page changed:\n%s\n%s", src, back)
+	}
+}
+
+func TestKeepBlockIDs(t *testing.T) {
+	const a, b, c = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
+	old := `<h2 data-block-id="` + a + `">Refunds</h2><p data-block-id="` + b + `">One</p><p data-block-id="` + c + `">Two</p>`
+	for name, tc := range map[string]struct{ body, want string }{
+		"unchanged": {`<h2>Refunds</h2><p>One</p><p>Two</p>`, old},
+		"an edited paragraph keeps its id": {
+			`<h2>Refunds</h2><p>One, reworded</p><p>Two</p>`,
+			`<h2 data-block-id="` + a + `">Refunds</h2><p data-block-id="` + b + `">One, reworded</p><p data-block-id="` + c + `">Two</p>`,
+		},
+		"a new block gets none": {
+			`<h2>Refunds</h2><p>New</p><p>One</p><p>Two</p>`,
+			`<h2 data-block-id="` + a + `">Refunds</h2><p>New</p><p data-block-id="` + b + `">One</p><p data-block-id="` + c + `">Two</p>`,
+		},
+		"a moved block keeps its id": {
+			`<p>Two</p><h2>Refunds</h2><p>One</p>`,
+			`<p data-block-id="` + c + `">Two</p><h2 data-block-id="` + a + `">Refunds</h2><p data-block-id="` + b + `">One</p>`,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got := KeepBlockIDs(tc.body, old); got != tc.want {
+				t.Fatalf("got  %s\nwant %s", got, tc.want)
+			}
+		})
+	}
+}
