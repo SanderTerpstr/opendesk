@@ -673,6 +673,38 @@ func TestWikiToolsKeepBlockIDsAndLinksToPages(t *testing.T) {
 	}
 }
 
+func TestWikiToolsTakeAndGiveHTMLForEveryBlock(t *testing.T) {
+	e := newEnv(t)
+	s := e.session(e.APIKey(e.WS, auth.ScopeWikiRead, auth.ScopeWikiWrite))
+	type out struct {
+		ID      string `json:"id"`
+		Text    string `json:"text"`
+		HTML    string `json:"html"`
+		Version int    `json:"version"`
+	}
+	const blocks = `<div data-type="toc"></div>` +
+		`<p data-color="red" style="text-align: center">Centered</p>` +
+		`<div data-type="columns"><div data-type="column"><p>a</p></div><div data-type="column"><p>b</p></div></div>` +
+		`<details data-heading="2"><summary>Fold</summary><div data-type="detailsContent"><p>inside</p></div></details>` +
+		`<p><time data-type="date" datetime="2026-12-11">Dec 11</time><script>alert(1)</script></p>`
+	var page, got out
+	call(t, s, "create_wiki_page", map[string]any{"title": "Blocks", "format": "html", "body": blocks}, &page)
+	call(t, s, "get_wiki_page", map[string]any{"page": page.ID, "format": "html"}, &got)
+	for _, want := range []string{`data-type="toc"`, `data-color="red"`, `text-align: center`, `data-type="column"`, `data-heading="2"`, `data-type="date"`} {
+		if !strings.Contains(got.HTML, want) {
+			t.Fatalf("after create the html lacks %s:\n%s", want, got.HTML)
+		}
+	}
+	if strings.Contains(got.HTML, "<script") || got.Text != "" {
+		t.Fatalf("html must be sanitized and the markdown text left out:\n%+v", got)
+	}
+	call(t, s, "update_wiki_page", map[string]any{"page": page.ID, "format": "html", "body": got.HTML + `<p>More</p>`, "version": got.Version}, nil)
+	call(t, s, "get_wiki_page", map[string]any{"page": page.ID, "format": "html"}, &got)
+	if !strings.Contains(got.HTML, `data-type="toc"`) || !strings.Contains(got.HTML, "More") {
+		t.Fatalf("after update:\n%s", got.HTML)
+	}
+}
+
 func TestCustomFieldTools(t *testing.T) {
 	e := newEnv(t)
 	tk := e.ticket("Order missing", "My order never arrived.")
