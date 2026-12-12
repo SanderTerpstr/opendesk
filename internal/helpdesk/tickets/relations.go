@@ -29,7 +29,7 @@ type RelatedTicket struct {
 	Number  int64     `json:"number"`
 	Subject string    `json:"subject"`
 	Status  string    `json:"status"`
-	Channel string    `json:"channel" enum:"email,chat,api,portal,phone"`
+	Channel string    `json:"channel" enum:"email,chat,api,portal,phone,whatsapp"`
 }
 
 // Relation is a link between the ticket a list is of and another ticket.
