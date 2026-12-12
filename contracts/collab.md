@@ -9,7 +9,7 @@ and people). Any single conversation can be shared on its own, assigned and disc
 comments, so a teammate can help with one email without seeing the rest of the account. Each
 member arranges their own sidebar, with or without Collab (`SidebarPrefs`).
 
-Collab is the `collab` plan's (contracts/billing.md "Collab"). It is not a ticket feature: a
+Collab is on the Pro and Premium plans, not on free (contracts/billing.md "Collab"). It is not a ticket feature: a
 mail account is not a helpdesk mailbox (contracts/api.md "Mailboxes"), its mail never becomes
 tickets, and nothing about tickets or the existing plans changes. The one way its mail meets a
 ticket is a member's choice: a reply on a ticket sent from their own address, whose answers come back
@@ -23,7 +23,7 @@ reading the inbox directly with its OAuth clients, or generic IMAP ("Providers a
 | instance | Collab |
 | --- | --- |
 | billing off (self-hosted) | on for every workspace while the instance has `COLLAB` on (default on) |
-| billing on (opendesk Cloud) | on while the workspace is on the `collab` plan (a paid subscription), or has complimentary Collab access from an instance admin that has not ended (contracts/admin.md "Collab access") |
+| billing on (opendesk Cloud) | on while the workspace is on `pro` or `premium`: a paid subscription, or a complimentary plan from an instance admin that has not ended (contracts/admin.md "Complimentary plan") |
 
 Effective Mail availability also applies the workspace's `settings.mail_enabled` (default true).
 The shared `internal/products` gate applies instance configuration first (`COLLAB=false` or
@@ -264,7 +264,7 @@ Collab mail counts toward the workspace's Collab storage: each stored message's 
 `CollabStatus.storage` reports it.
 
 - Without billing (self-hosted) it is unlimited, and nothing below applies.
-- On opendesk Cloud the allowance is 25 GB per paid seat, pooled across the workspace
+- On opendesk Cloud the allowance is 10 GB per paid seat on Pro and 50 GB on Premium, pooled across the workspace
   (contracts/billing.md "Collab"), which an instance admin may change for one workspace
   (contracts/admin.md "Limit overrides"). Mail text is small: that is several hundred thousand messages
   a seat, and imported history keeps its files at the provider.
@@ -344,9 +344,48 @@ action and comes back to it on its own.
   `collab.changed` goes to who sees it. The AI queue then offers it like any other ("AI queue").
 - New mail from someone else in its inbox wakes it sooner (as a customer reply wakes a ticket); the
   account's own reply, sent from opendesk or elsewhere, keeps it snoozed.
-- `box=snoozed` lists snoozed conversations still in an inbox and `counts.boxes.snoozed` counts
-  them. It is kept in opendesk only: the provider's message state, read state and folders do not
-  change, and the conversation stays in the inbox.
+- `box=snoozed` and `box=needs_action` include conversations in Inbox or Sent, excluding Spam and
+  Trash, so an outgoing conversation can be followed up before anyone replies. Snooze stays in
+  opendesk: the provider's message state, read state and folders do not change.
+- **Send and snooze** takes a preset or custom time in the composer. A person may pass the
+  future RFC3339 time as `?snooze_until=` on `POST /v1/collab/messages` or
+  `POST /v1/collab/drafts/{id}/send`. Only shared accounts with Handling on accept it. The server
+  applies the snooze to the sent message's conversation when it stores the successful send, not
+  when it saves the draft. Undo cancels both, and a provider refusal does not set a snooze.
+
+### Follow-ups
+
+A send may ask for a follow-up (GH#694): when it is due and nobody has written in the conversation
+since the message it follows, the member's own follow-up text goes out as a reply in it. Unlike
+Snooze it works on any account the member can send from, private or shared.
+
+- Texts are each member's own, per workspace (`collab_follow_up_prefs`): `first_html`, an optional
+  `second_html` sent `second_after_hours` (1..720, 72 by default) after the first, and
+  `skip_weekends` (on by default). They are sanitized as signatures are; at most 20 000 characters
+  each; a second without a first is `422`. `configured` is true while the first has text.
+- `?follow_up_hours=` (1..720) on `POST /v1/collab/messages` or `POST /v1/collab/drafts/{id}/send`
+  asks for one, with `?time_zone=` (IANA, UTC when unknown) for skipping weekends: one due on a
+  Saturday or Sunday there goes on Monday at the same time. It is checked before the provider is
+  contacted (`422 follow_up_not_set_up` without texts, `422 validation_failed` out of range) and is
+  scheduled in the transaction that stores the successful send, never for a draft, an undone send or
+  a refused one. The texts are copied then: later edits change no scheduled follow-up.
+- Any later message in the conversation ends its scheduled follow-ups when it is stored: `replied`
+  when someone else wrote it, `stopped` when the account did (sent from opendesk, filed in Sent or
+  from one of its addresses). Sending again with a follow-up therefore replaces the earlier one.
+- The job `collab.follow_ups_due` runs every minute and hands each due follow-up to
+  `collab.send_follow_up` (status `sending`). That job waits (up to 24 hours, else `failed`) until the
+  account has synced after the due time, so a reply that just arrived is seen; checks again that
+  nothing came after the message it follows; checks the member is still a member who can act, sees
+  the account and conversation, and the address can still send; then sends the text, the member's
+  signature for that address and the message it follows quoted, as a reply from that address to its
+  To and Cc (never Bcc), threaded as a reply. A second text is then scheduled after the sent one.
+  A permanent provider or access failure ends it `failed` with a readable `reason`; others retry.
+- Statuses: `scheduled`, `sending`, `sent`, `replied`, `stopped`, `cancelled`, `failed`. Deleting the
+  message it follows, its conversation or account drops it.
+- `MailThreadDetail.follow_up` is the conversation's next follow-up (`{id, step, due_at, by, mine,
+  body_html}`, null for none), whoever scheduled it; `body_html` is the text it sends, so everyone in the
+  conversation can read what will go out. Whoever can act on the conversation may cancel it, as
+  answering would stop it. Follow-ups stay in opendesk: nothing is scheduled at the provider.
 
 ### Spam beside Needs action
 
@@ -837,6 +876,10 @@ with a claim that expires on its own, and reports back. Nobody has to assign it.
   `204` gives it back; `404` when the key holds no live claim on it. With `skip` the key is not
   offered it again until new mail arrives; the reason (for example "not confident") is kept with
   the skip (`collab_ai_skips`).
+- **Clearing skips**: `POST /v1/collab/ai-queue/skips/clear` `{account_id?, reason?}` → `{cleared}`
+  removes the calling key's own skips, all of them, those of one account the member sees (`404`
+  otherwise) or those kept with exactly that reason, so the key is offered those conversations
+  again without new mail, for example after its drafting improved. Another key's skips stay.
 - **Approval**: an AI draft does not clear Needs action (only a sent reply does), so the
   conversation waits in Needs action, its draft labelled "AI draft by <name>", until a person sends
   a reply or marks it done; discarding the draft leaves it in Needs action. **Ready for review** (`box=ai_review`, `boxes.ai_review`) lists the conversations
@@ -1112,6 +1155,7 @@ interface MailThreadDetail {
   ai_skips: { client: string; reason: string; at: string }[]  // AI keys that skipped it since its last message, newest first ("AI notes")
   unused_ai_drafts: (AIDraftRef & { outcome_at: string })[]  // AI drafts discarded, replaced or abandoned and gone, oldest first ("AI draft outcomes")
   following: boolean           // the caller follows it: it is in their Mentions ("Mentions")
+  follow_up: { id: string; step: number; due_at: string; by: UserRef | null; mine: boolean; body_html: string } | null  // its next follow-up ("Follow-ups")
 }
 
 interface CollabStatus {
@@ -1148,6 +1192,7 @@ interface SidebarPrefs {
   names: Record<string, string>  // the member's own labels: "section:<id>" for a built-in section, a row key as in `hidden`; default {}
   icons: Record<string, string>  // the member's own emoji, keyed like `names`; default {}
   show_waiting_chats: boolean  // default false: the red row on top of Inbox while visitors wait in live chat with nobody on it ("Waiting chats")
+  mail_list: "beside" | "hidden"  // default "beside": Mail's list while a conversation is open on a wide screen ("People")
 }
 
 interface SidebarSection {
@@ -1353,6 +1398,13 @@ button show and hide it, kept per browser), and opens over the conversation on n
 address, Write (new mail to them), All mail (the list with `with`, the conversation kept open), the
 count and the oldest synced date, their other conversations (one opens in place) and their files.
 
+On the other side, the list stays beside an open conversation on screens at least 1024 px wide, and
+`[` or the button next to Back hides it so the conversation takes the full width. The choice is the
+member's `mail_list` in `SidebarPrefs`, so it follows them to every browser; Settings › Profile sets it
+too (**Mail layout**), and a client that leaves it out keeps the saved value.
+The list is back once the conversation closes, and `j` / `k` still move through it while hidden.
+Narrower screens always open a conversation in place of the list.
+
 ## Endpoints
 
 Every route needs a user session (`auth.KindUser`) and membership. "see": the caller sees the
@@ -1414,6 +1466,10 @@ account or conversation; "act": sees it and is agent or above; "manage": "Who se
 | PUT | `/v1/collab/drafts/{id}` | act on its conversation | Save again: `{to, cc?, bcc?, subject, body_html, attachment_ids?, keep_attachments?: string[], from_email?}` (left out keeps the draft's From when it can still send) → `MailMessage`, the same id. `keep_attachments`: the draft's own files to keep (`MailAttachment.id`s); left out keeps every file that is not an inline image, and inline images stay while `body_html` shows them. `404` for a message that is not a draft. Counts toward the 120 a minute. Saves, sends and discards of one draft run one at a time (on every server), each checking the draft as it is once its turn comes; one that waits too long for its turn is `409 draft_busy` |
 | DELETE | `/v1/collab/drafts/{id}` | act on its conversation | Discard → 204: deleted at the provider, then here (a new-mail draft's conversation with it) |
 | POST | `/v1/collab/drafts/{id}/send` | act on its conversation | Send it; the body (as for `PUT`) is optional: when given the draft is saved with it first, else it goes as saved (composed again from what was saved when its From name names the sender, so it goes out with the sender's name). Needs a recipient. → `MailMessage`, the sent message, stored like `POST /v1/collab/messages` does (in the draft's conversation and in Sent) with the draft removed. `502 send_failed`; counts toward the 60 sends a minute |
+| GET | `/v1/collab/follow-up-settings` | agent | the caller's follow-up texts `{configured, first_html, second_html, second_after_hours, skip_weekends}` (defaults when never saved) ("Follow-ups") |
+| PUT | `/v1/collab/follow-up-settings` | agent | `{first_html?, second_html?, second_after_hours? (1..720), skip_weekends?}` → the same shape; texts are replaced (left out: empty), the others kept when left out; a second without a first is `422` |
+| GET | `/v1/collab/follow-ups` | agent | `{follow_ups: {id, account_id, thread_id, subject, to, step, due_at, status, reason, ended_at}[]}`: the caller's in conversations they still see, scheduled first by due time, then the newest ended; at most 100 |
+| DELETE | `/v1/collab/follow-ups/{id}` | act on its conversation | → 204: `cancelled`; `409 follow_up_ended` once it went out or ended |
 | GET | `/v1/collab/messages/{id}/details` | see | `MessageDetails` ("Message details"), read from the message's source (stored, else the provider: `502 provider_error`) |
 | GET | `/v1/collab/attachments/{message_id}/{index}` | signed (`exp`, `sig`) | the file, `Content-Disposition: attachment` unless an image; `?inline=1` for images. `404` when the signature is wrong or expired |
 | GET | `/v1/collab/sidebar` | member | `SidebarPrefs` (defaults when never saved); with or without Collab; with Collab, pins All inboxes once at a second account ("All inboxes in Favorites") |
@@ -1464,7 +1520,7 @@ addresses alike; "Get from Gmail" (`…/signature/pull`, `…/display-name/pull`
 from then on the setting syncs as before. A literal `{agent}` or `{{ … }}` never reaches Gmail.
 
 A signature is never changed by being opened: the settings page edits one the rich editor cannot
-hold (tables, inline styles, sized images, divs) as HTML with a live preview, and sends
+hold (tables, inline styles, pictures with HTML attributes beyond a size, divs) as HTML with a live preview, and sends
 `signature_html` in the PATCH only when the person changed it, so opening and saving other settings
 never writes a signature back to Gmail.
 
