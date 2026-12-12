@@ -264,6 +264,7 @@ type widgetSessionInput struct {
 		UserHash     string         `json:"user_hash,omitempty" maxLength:"128"`
 		CompanyHash  string         `json:"company_hash,omitempty" maxLength:"128" doc:"hex HMAC-SHA256(widget_secret, user_id + \"\\n\" + company.id): your server vouches that the user belongs to that company, so identify may create it and set its widget_ fields. A missing or wrong hash leaves the company a claim, linked only"`
 		AvatarURL    string         `json:"avatar_url,omitempty" maxLength:"2000" doc:"https picture of the signed-in user; used only with a valid user_hash"`
+		Phone        string         `json:"phone,omitempty" maxLength:"200" doc:"The signed-in user's phone number (up to 50 characters, else ignored); used only with a valid user_hash, and only when the contact has none yet"`
 		Company      *widgetCompany `json:"company,omitempty" doc:"The signed-in user's account in your product; used only with a valid user_hash"`
 		Fields       map[string]any `json:"fields,omitempty" doc:"Contact custom fields to set, by key; used only with a valid user_hash, and only fields whose key starts with widget_ (anything else is ignored)"`
 	}
@@ -536,7 +537,7 @@ func (h *handler) session(ctx context.Context, in *widgetSessionInput) (*widgetS
 			}
 		}
 		if verified {
-			if err := syncProfile(ctx, tx, wid, contactID, b.Company, b.Fields); err != nil {
+			if err := syncProfile(ctx, tx, wid, contactID, b.Company, b.Fields, b.Phone); err != nil {
 				return err
 			}
 			// The host product vouched for this person: their contact is verified by identity.
