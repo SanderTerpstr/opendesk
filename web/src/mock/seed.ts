@@ -46,6 +46,7 @@ import {
 } from "./content";
 import { contactRef, db, defaultRouting, userRef, type WsData } from "./db";
 import { seedPhone } from "./phone";
+import { seedWhatsApp } from "./whatsapp";
 import { brandLogo, logoMark, portrait } from "./avatars";
 import { teammatePresence, type Meta } from "./gateway";
 import { seedDefaultLabels } from "./labels";
@@ -152,6 +153,9 @@ export function baseWorkspace(id: string, name: string, slug: string): WsData {
     originals: {},
     activities: [],
     phone: [],
+    whatsapp: [],
+    whatsappTemplates: [],
+    whatsappThreads: {},
     tags: [],
     tagGroups: [],
     customFields: [],
@@ -267,7 +271,9 @@ export function defaultBilling(): WsData["billing"] {
     limits: { max_mailboxes: 0, max_members: 0 },
     usage: { mailboxes: 0, members: 0 },
     ai: { unlimited: true, monthly_usd: 0, used_usd: 0, purchased_usd: 0, remaining_usd: 0, period_end: new Date(NOW + 30 * DAY).toISOString() },
-    prices: { pro_month: null, pro_year: null, ai_top_up: null },
+    prices: { pro_month: null, pro_year: null, ai_top_up: null, premium_month: null, premium_year: null },
+    collab_enabled: true,
+    complimentary: null,
   };
 }
 
@@ -1509,6 +1515,7 @@ function seedMargin(): WsData {
   seedTicketTypes(ws);
   seedMarginFields(ws, { maya: uid("maya"), jonas: uid("jonas"), lea: uid("lea"), priya: uid("priya") });
   seedPhone(ws, userRef(uid("jonas"))!);
+  seedWhatsApp(ws, userRef(uid("jonas"))!);
   return ws;
 }
 
@@ -1751,11 +1758,10 @@ function sideTeam(name: string, color: Team["color"], memberIds: string[]): Team
   };
 }
 
-/** Pressroom: a third workspace of Maya's, without Collab, so a Space shows how mail rows are skipped there. */
+/** Pressroom: a third workspace of Maya's, on Free without Collab, so a Space shows how mail rows are skipped there. */
 function seedPressroom(): WsData {
   const ws = baseWorkspace(uuid(), "Pressroom", "pressroom");
   ws.workspace.settings = { timezone: "Europe/London", help_center_enabled: false, csat_enabled: false, auto_assign: "none" };
-  ws.collabOff = "plan";
   const maya = db.users[0].id;
   ws.members = [
     { user_id: maya, role: "admin", created_at: ago(30 * DAY), availability: "online" },

@@ -55,7 +55,7 @@ type listIn struct {
 	Tag        string `query:"tag" doc:"Comma-separated label names: tickets carrying any of them"`
 	TagNot     string `query:"tag_not" doc:"Comma-separated label names: tickets carrying none of them"`
 	Untagged   bool   `query:"untagged" doc:"Tickets carrying no label"`
-	Channel    string `query:"channel" enum:"email,chat,api,portal,phone,"`
+	Channel    string `query:"channel" enum:"email,chat,api,portal,phone,whatsapp,"`
 	ChannelNot string `query:"channel_not" doc:"Comma-separated channels: tickets on none of them"`
 	ContactID  string `query:"contact_id"`
 	ContactNot string `query:"contact_not" doc:"Comma-separated contact ids: tickets whose contact is none of them"`
@@ -64,8 +64,10 @@ type listIn struct {
 	Q          string `query:"q" maxLength:"200" doc:"Full text over tickets and contacts, exact ticket alias, or #number"`
 	Spam       string `query:"spam" enum:"true,false,any," doc:"Default false (spam hidden); true lists only spam"`
 	Merged     string `query:"merged" enum:"true,false,any," doc:"Default any; false leaves out tickets merged into another, true lists only those"`
-	Sort       string `query:"sort" maxLength:"60" doc:"last_message_at (default), created_at, priority, severity, due or field.<key>"`
-	Order      string `query:"order" enum:"asc,desc," doc:"Default desc, asc for due"`
+	// TeamMembers is how the reports page lists a team's open work when settings.reports_team_members is on.
+	TeamMembers bool   `query:"team_members" doc:"With team_id: also the tickets assigned to the leads and members of the teams it names"`
+	Sort        string `query:"sort" maxLength:"60" doc:"last_message_at (default), created_at, priority, severity, due or field.<key>"`
+	Order       string `query:"order" enum:"asc,desc," doc:"Default desc, asc for due"`
 
 	fields    []hd.FieldFilter
 	fieldsErr error
@@ -135,7 +137,7 @@ func ticketListQuery(ctx context.Context, q db.Querier, p *auth.Principal, in li
 	if f.ChannelNot, err = validEnum(f.ChannelNot, domain.Channels, "channel_not"); err != nil {
 		return listQuery{}, err
 	}
-	return forCaller(ctx, q, p, listQuery{TicketFilters: f, ContactID: in.ContactID, Spam: in.Spam, Merged: in.Merged})
+	return forCaller(ctx, q, p, listQuery{TicketFilters: f, ContactID: in.ContactID, Spam: in.Spam, Merged: in.Merged, TeamMembers: in.TeamMembers})
 }
 
 // Resolve reads the field.<key> and field.<key>[op] parameters (custom field filters).
@@ -178,6 +180,9 @@ type ticketCreateBody struct {
 	AttachmentIDs []string            `json:"attachment_ids,omitempty" maxItems:"20"`
 	Custom        map[string]any      `json:"custom,omitempty"`
 	Fields        map[string]any      `json:"fields,omitempty" doc:"Custom field values by key"`
+	// notice: a ticket of a message to many customers. Made solved, it asks for no satisfaction
+	// rating and for none of the fields an agent fills before solving a ticket.
+	notice bool `json:"-"`
 }
 
 // CreateInput is the trusted internal surface for creating a ticket through the
@@ -711,7 +716,7 @@ func createTicket(ctx context.Context, tx pgx.Tx, d *deps.Deps, p *auth.Principa
 		if err != nil {
 			return domain.Ticket{}, err
 		}
-		if closing(nt.Status) {
+		if closing(nt.Status) && !b.notice {
 			if err := domain.CheckRequiredOnSolve(defs, fields); err != nil {
 				return domain.Ticket{}, err
 			}
@@ -1020,7 +1025,7 @@ func createTicket(ctx context.Context, tx pgx.Tx, d *deps.Deps, p *auth.Principa
 			return domain.Ticket{}, err
 		}
 	}
-	if nt.Status == domain.StatusSolved {
+	if nt.Status == domain.StatusSolved && !b.notice {
 		if err := requestCSAT(ctx, tx, d, wid, t.ID); err != nil {
 			return domain.Ticket{}, err
 		}

@@ -51,10 +51,13 @@ export const SETTINGS_RULES: Record<string, SettingsRule> = {
   "/settings/mailboxes": { role: "admin" },
   "/settings/mailboxes/new": { role: "admin" },
   "/settings/phone": { role: "admin" },
+  "/settings/whatsapp": { role: "admin" },
   "/settings/support-channels": { role: "agent" },
   // Collab mail accounts are each member's own.
   "/settings/mail-accounts": { needs: ["collab"] },
   "/settings/mail-categories": { needs: ["collab"] },
+  // Each member's own follow-up texts; agents and above send mail.
+  "/settings/mail-follow-ups": { needs: ["collab"], role: "agent" },
   "/settings/routing": { role: "admin" },
   "/settings/brands": { role: "admin" },
   "/settings/email-design": { role: "admin" },
