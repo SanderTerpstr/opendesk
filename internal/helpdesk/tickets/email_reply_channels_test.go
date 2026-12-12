@@ -52,9 +52,17 @@ func TestReplyByEmailOnAPIAndPhoneTickets(t *testing.T) {
 		})
 	}
 
+	// A contact without an address: the reply is recorded as before, not refused.
 	t.Run("a contact without an address", func(t *testing.T) {
 		tk := createTicket(t, e, ws, map[string]any{"channel": "api", "kind": "note"})
+		var recorded domain.Message
 		e.Do("POST", "/v1/tickets/"+tk.ID.String()+"/messages", ws.Agent.As(ws),
-			map[string]any{"kind": "reply", "body_html": "<p>Fixed</p>", "mailbox_id": mb.String()}).Want(t, 422)
+			map[string]any{"kind": "reply", "body_html": "<p>Fixed</p>", "mailbox_id": mb.String()}).Want(t, 201).JSON(t, &recorded)
+		if recorded.DeliveryStatus != "none" || len(recorded.To) != 0 {
+			t.Fatalf("a reply to a contact without an address is recorded only, got %q to %v", recorded.DeliveryStatus, recorded.To)
+		}
+		if n := countRows(t, e, `SELECT count(*) FROM river_job WHERE kind = 'email.send_message' AND args->>'message_id' = $1`, recorded.ID.String()); n != 0 {
+			t.Fatalf("send jobs: %d", n)
+		}
 	})
 }

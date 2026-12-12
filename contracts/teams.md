@@ -217,7 +217,7 @@ The reply address is `ticket.mailbox_id`:
   private team's. Changing the brand picks the same way (or none).
 - A reply on a phone or API ticket is recorded and not emailed, unless it names `mailbox_id`: then it
   goes to the contact from that address, which becomes the ticket's reply address, and the ticket
-  keeps its channel (`422` when the contact has no email address). The composer names the address as
+  keeps its channel. When the contact has no email address it stays recorded (`delivery_status: "none"`). The composer names the address as
   for a chat ("Chat follow-up"): the ticket's, else the brand's. A reply without `mailbox_id` stays
   recorded, so an integration that logs replies on such tickets emails nobody.
 - **Moving a ticket to another team**: when the current address's default team is the old team (or
