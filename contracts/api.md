@@ -619,7 +619,10 @@ Each value is overridable: `NOTIFY_EMAIL_DELAY`, `NOTIFY_EMAIL_COOLDOWNS` (e.g. 
 - Notification emails carry `List-Unsubscribe: <{API_URL}/v1/notifications/unsubscribe/one-click?token=…>` and
   `List-Unsubscribe-Post: List-Unsubscribe=One-Click` (RFC 8058), and a footer link to `{APP_URL}/unsubscribe?token=…`
   and to `/settings/notifications`. The token is a `notification_unsubscribe` JWT (`contracts/tokens.md`). Emails about one
-  ticket carry `References: <ticket-<ticket id>@<mail domain>>` so mail clients thread them per ticket.
+  ticket carry `References: <ticket-<ticket id>@<mail domain>>` so mail clients thread them per ticket. With
+  `NOTIFY_EMAIL_THREAD_SUBJECT=true` (default false) they also carry `In-Reply-To` with the same id and the subject
+  `#<number>: <ticket subject>`, which clients that match subjects (Gmail) need; the sender's display name then says what
+  happened ("New ticket from Sam", "Dana Lee replied"), the address stays `MAIL_FROM`'s.
 - Contents are short and plain: who acted, the ticket number and subject, and at most a 140-character plain-text excerpt
   (mentions, customer replies). Never a full message, an attachment or anything secret.
 - The unsubscribe link turns off email for every type in that workspace and records the choices from before
@@ -979,7 +982,8 @@ A member's own unsent reply on a ticket, saved as they write so it follows them 
 and survives a refresh. It is the member's alone: no teammate, admin or API key reads it. Saving it sends no event;
 scheduling, moving, cancelling, sending or keeping a scheduled reply sends `reply_draft.updated`
 to the member alone (contracts/events.md). The app saves it a moment after typing stops and fills an empty reply box with it
-when the ticket opens; a reply box that already has text keeps it and replaces the saved one.
+when the ticket opens; a reply box that already has text keeps it and replaces the saved one. The reply box has one text for
+replies and notes, saved only while writing a reply; when that text goes out as a note, the app discards the draft it saved.
 
 ```ts
 type ReplyDraft = { ticket_id: string; body_html: string; attachments: Attachment[]; updated_at: string;
@@ -992,7 +996,9 @@ type ReplyDraft = { ticket_id: string; body_html: string; attachments: Attachmen
 
 - One per member and ticket. The member's reply going out on the ticket (`POST /v1/tickets/{id}/messages`,
   a support channel thread or any other path through `domain.AddMessage`) clears their draft; a teammate's
-  reply does not. `PUT` with nothing in it, or `DELETE`, discards it. It goes with the ticket, or the member.
+  reply does not. Their note in the ticket's own conversation (not a side conversation) clears it too when the note's
+  text, whitespace aside, is the draft's or begins with it; a draft with other words stays. A scheduled reply stays
+  until it goes out. `PUT` with nothing in it, or `DELETE`, discards it. It goes with the ticket, or the member.
 - Its recipients come back with it: the app fills To, Cc, Bcc and the address it goes from as they were. An address
   removed or disabled since, or a Collab account the member no longer sees, reads as `null`, and the reply goes from
   the ticket's address. Recipients without words or files are no draft. Scheduling a reply keeps its recipients in the
